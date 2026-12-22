@@ -1,0 +1,33 @@
+Ephemeris
+Copyright 2026 Harshaan Nihal Khan
+
+This product is a JavaScript port of TradingAgents, adapted to Indian
+equities (NSE and BSE).
+
+TradingAgents
+Copyright Tauric Research and the TradingAgents contributors
+https://github.com/TauricResearch/TradingAgents
+Licensed under the Apache License, Version 2.0.
+
+Ported from TradingAgents 0.6.0 (commit 1394a3f): the agent roles and the
+order they run in, the graph shape, the debate routing, the agent prompts
+(reworded for Indian markets), the structured output schemas, the rating
+parser, the point-in-time date rules, the memory log format and its
+settlement, and the backtest scoring. These files were rewritten in
+JavaScript and changed; none of the Python source is included.
+
+Paper: Yijia Xiao, Edward Sun, Di Luo, Wei Wang. "TradingAgents: Multi-Agents
+LLM Financial Trading Framework". arXiv:2412.20138.
+
+Kronos
+Copyright (c) 2025 ShiYu
+https://github.com/shiyu-coder/Kronos
+Licensed under the MIT License.
+
+The Kronos forecast analyst calls Kronos (commit 67b630e) and its released
+weights (NeoQuasar/Kronos-small, NeoQuasar/Kronos-base, NeoQuasar/Kronos-mini
+and their tokenizers, MIT) through a local sidecar. None of the Kronos source is included.
+
+Paper: Yu Shi, Zongliang Fu, Shuo Chen, Bohan Zhao, Wei Xu, Changshui Zhang,
+Jian Li. "Kronos: A Foundation Model for the Language of Financial Markets".
+arXiv:2508.02739.

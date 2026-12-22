@@ -1,0 +1,39 @@
+{
+  "name": "ephemeris",
+  "version": "0.1.0",
+  "description": "India-only (NSE/BSE) JavaScript port of TradingAgents, verified with REA: multi-agent LLM analysis and paper trading",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "ephemeris": "src/cli.js"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "node src/cli.js",
+    "serve": "node src/cli.js serve",
+    "up": "vite build && node scripts/up.js",
+    "dev": "vite build && node scripts/up.js --dev",
+    "build": "vite build",
+    "dev:gui": "vite",
+    "demo": "vite build && node demo/build.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@langchain/anthropic": "1.5.13",
+    "@langchain/core": "1.2.20",
+    "@langchain/google-genai": "2.3.4",
+    "@langchain/langgraph": "1.5.1",
+    "@langchain/openai": "1.6.3",
+    "yahoo-finance2": "4.0.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "6.1.2",
+    "marked": "18.1.1",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "vite": "8.3.4"
+  }
+}

@@ -1,0 +1,11 @@
+# The Kronos sidecar's environment (docs/kronos.md). Install into the Kronos
+# clone's own virtualenv, never into Ephemeris:
+#   uv venv --python 3.13 ~/workspace/Kronos/.venv
+#   uv pip install --python ~/workspace/Kronos/.venv/bin/python -r kronos/requirements.txt
+torch==2.15.0
+numpy==2.5.4
+pandas==2.2.3
+einops==0.8.1
+huggingface_hub==0.33.1
+safetensors==0.6.2
+tqdm==4.67.1
