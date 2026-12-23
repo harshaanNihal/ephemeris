@@ -66,6 +66,9 @@ function execute(bin, args, input, cwd, signal) {
     let err = "";
     const abort = () => child.kill("SIGTERM");
     signal?.addEventListener("abort", abort, { once: true });
+    // Decoded as a stream, so a character split between chunks (a ₹) arrives whole.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (err += d));
     child.on("error", (error) => reject(error.code === "ENOENT" ? new Error(`the claude CLI was not found as ${bin}; install Claude Code or set EPHEMERIS_CLAUDE_BIN`) : error));

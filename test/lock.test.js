@@ -43,3 +43,10 @@ test("a lock whose process has exited is taken over at once, and an old ownerles
   assert.ok(taken, "an untouched one is stale");
   await taken();
 });
+
+test("a lock whose holder has not finished writing its name is held, not an error", async () => {
+  const lock = await place();
+  await mkdir(lock, { recursive: true });
+  await writeFile(join(lock, "owner.json"), "");
+  assert.equal(await tryLock(lock, 60_000), null);
+});

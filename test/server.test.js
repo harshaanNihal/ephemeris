@@ -63,6 +63,15 @@ test("refuses requests another site could send from the browser", async () => {
   server.close();
 });
 
+test("a request target that is no URL is refused, and the server stays up", async () => {
+  const { server, call } = await app();
+  const status = await new Promise((resolve, reject) => request({ host: "127.0.0.1", port: server.address().port, path: "//", signal: AbortSignal.timeout(3000) }, (res) => resolve(res.resume().statusCode)).on("error", reject).end());
+  assert.equal(status, 400);
+  assert.equal((await call("/api/runs")).status, 200);
+  server.closeAllConnections();
+  server.close();
+});
+
 test("runs one analysis at a time and streams its events", async () => {
   let finish;
   const analyze = ({ onEvent }) => new Promise((resolve) => {

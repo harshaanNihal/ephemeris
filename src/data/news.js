@@ -2,8 +2,8 @@
 // window, plus NSE corporate announcements when NSE access is on.
 
 import { addDays } from "../india.js";
-import { coverageGap, inWindow } from "../pointintime.js";
-import { NoDataError } from "./errors.js";
+import { inWindow } from "../pointintime.js";
+import { NoDataError, UnavailableError } from "./errors.js";
 import { fetchText, xmlBlocks } from "./http.js";
 import { announcements } from "./nse.js";
 
@@ -12,6 +12,8 @@ import { announcements } from "./nse.js";
 export async function googleNews(query, start, end, limit) {
   const q = new URLSearchParams({ q: `${query} after:${addDays(start, -1)} before:${addDays(end, 1)}`, hl: "en-IN", gl: "IN", ceid: "IN:en" });
   const { text } = await fetchText(`https://news.google.com/rss/search?${q}`);
+  // A consent or block page also answers 200; it must not read as a quiet week.
+  if (!/<rss[\s>]/i.test(text)) throw new UnavailableError("Google News answered with something other than a news feed");
   const byTitle = new Map();
   for (const item of xmlBlocks(text, "item")) {
     const source = item.text("source");
@@ -31,9 +33,11 @@ export const shortName = (name) => name.replace(/\s+(Limited|Ltd\.?)$/i, "").tri
 export async function companyNews({ symbol, base, name, nse }, start, end, limit = 20) {
   const articles = await googleNews(`"${shortName(name)}"`, start, end, limit);
   const parts = [];
+  // The search is bounded by date, so finding nothing is an answer; a search
+  // that fails throws.
   parts.push(articles.length
     ? `## ${symbol} news (Google News India), from ${start} to ${end}:\n\n${format(articles)}`
-    : coverageGap([], start, end, "Google News", `news for ${symbol}`) ?? `No news found for ${symbol} (${shortName(name)}) between ${start} and ${end}`);
+    : `No news found for ${symbol} (${shortName(name)}) between ${start} and ${end}`);
   if (nse) {
     const filed = await announcements(nse, base, start, end).catch((e) => e);
     parts.push(filed instanceof Error

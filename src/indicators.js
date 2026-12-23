@@ -69,7 +69,8 @@ export function atr(bars, n = 14) {
 export function vwma(bars, n = 14) {
   const tpv = rolling(typical(bars).map((t, i) => t * bars[i].volume), n, sum);
   const vol = rolling(bars.map((b) => b.volume), n, sum);
-  return tpv.map((x, i) => (vol[i] !== 0 ? x / vol[i] : 0));
+  // A window with no volume, or none reported, has no average; 0 would read as a price.
+  return tpv.map((x, i) => (vol[i] !== 0 ? x / vol[i] : NaN));
 }
 
 // On 0-100, the scale its description and every textbook use. stockstats

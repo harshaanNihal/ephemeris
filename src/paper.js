@@ -102,14 +102,20 @@ export async function lastClose(data, ticker, onOrBefore, cacheDir) {
 
 // The splits and dividends of every holding after its last update, up to and
 // including `through`: a split on its ex-date applies before that day's open,
-// and a dividend pays the shares held at the close before its ex-date.
+// and a dividend pays the shares held at the close before its ex-date. A
+// holding is brought only as far as its last bar in the data: Yahoo can list a
+// session's bar and events days late, and a date passed is never asked again.
 async function applyActions(ledger, data, through, cacheDir) {
   const acted = [];
   for (const [ticker, p] of Object.entries(ledger.positions)) {
-    const since = p.through ?? ledger.orders.filter((o) => o.ticker === ticker && o.status === "filled").map((o) => o.fillDate).sort().at(-1) ?? through;
+    // A position from before this date was kept starts at its last fill.
+    const since = (p.through ??= ledger.orders.filter((o) => o.ticker === ticker && o.status === "filled").map((o) => o.fillDate).sort().at(-1) ?? p.opened ?? through);
     if (since >= through) continue;
-    const { splits, dividends } = await quotedBars(data, ticker, addDays(since, 1), through, cacheDir);
+    const { bars, splits, dividends } = await quotedBars(data, ticker, addDays(since, 1), through, cacheDir);
+    const reached = bars.at(-1)?.date;
+    if (!reached) continue;
     const events = [...splits.map((s) => ({ ...s, kind: "split" })), ...dividends.map((d) => ({ ...d, kind: "dividend" }))]
+      .filter((e) => e.date <= reached)
       .sort((a, b) => (a.date === b.date ? (a.kind === "split" ? -1 : 1) : a.date < b.date ? -1 : 1));
     for (const e of events) {
       if (e.kind === "split") {
@@ -130,7 +136,7 @@ async function applyActions(ledger, data, through, cacheDir) {
         acted.push({ ticker, date: e.date, kind: "dividend", amount: e.amount, qty: p.qty, cash });
       }
     }
-    p.through = through;
+    p.through = reached;
   }
   ledger.actions = [...(ledger.actions ?? []), ...acted];
   return acted;
@@ -153,7 +159,9 @@ export const untraded = (bar) => bar.volume === 0;
 
 // Brings the book up to date: fills every pending order whose next tradable
 // session has traded, and applies every split, bonus and dividend up to
-// today, in the order they happened. An order takes at most `maxVolumeShare`
+// today, in the order they happened. An order that comes late is skipped when the
+// book already has a later fill, split or dividend of that stock, held or sold
+// since: those were worked out on the shares it had without this order. An order takes at most `maxVolumeShare`
 // of its session's volume. Returns what it filled and what it applied.
 export async function fillPending(ledger, data, { costBps, cacheDir, maxVolumeShare = 0.1, today = todayIST() }) {
   const filled = [];
@@ -172,6 +180,12 @@ export async function fillPending(ledger, data, { costBps, cacheDir, maxVolumeSh
   due.sort((a, b) => ordered(a.next.date, b.next.date) || ordered(a.order.decidedOn, b.order.decidedOn));
   for (const { order, next } of due) {
     acted.push(...await applyActions(ledger, data, next.date, cacheDir));
+    const later = ledger.orders.filter((o) => o.status === "filled").map((o) => ({ ticker: o.ticker, date: o.fillDate, kind: "fill" }))
+      .concat(ledger.actions ?? [], acted).find((e) => e.ticker === order.ticker && e.date > next.date);
+    if (later) {
+      Object.assign(order, { status: "skipped", reason: `its session, ${next.date}, had already passed: the book has this stock's ${later.kind} of ${later.date}` });
+      continue;
+    }
     const price = next.open;
     const held = ledger.positions[order.ticker]?.qty ?? 0;
     const equity = await equityAt(ledger, data, next.date, cacheDir);

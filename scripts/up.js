@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { loadConfig } from "../src/config.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -13,6 +14,9 @@ if (existsSync(`${root}.env`)) process.loadEnvFile(`${root}.env`);
 const config = loadConfig();
 
 // Every argument but --dev goes to the server, so --port moves it off a busy one.
+// Vite's proxy follows it there (vite.config.js).
+const { port } = parseArgs({ args: process.argv.slice(2), options: { port: { type: "string" } }, strict: false }).values;
+if (port) process.env.EPHEMERIS_API_PORT = port;
 const jobs = [["src/cli.js", "serve", ...process.argv.slice(2).filter((a) => a !== "--dev")]];
 const sidecarUp = await fetch(`${config.kronosUrl}/health`, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false);
 if (config.kronos && !sidecarUp) jobs.push(["src/cli.js", "kronos"]);

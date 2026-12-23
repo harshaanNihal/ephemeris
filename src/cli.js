@@ -21,7 +21,7 @@ import { holidaysDue, isTradingDay, todayIST } from "./india.js";
 import { chatModel, defaultModel, PROVIDERS } from "./llm.js";
 import { dailyNotice, notify, runNotice } from "./notify.js";
 import { loadLedger, saveLedger, statement, updateLedger } from "./paper.js";
-import { analystKeys, analyzeOne, checkedWatchlist, configFor, models, parseAnalysts, parseDate, parseSample, resolve, runWatchlist } from "./run.js";
+import { analystKeys, analyzeOne, changesProvider, checkedWatchlist, configFor, models, parseAnalysts, parseDate, parseSample, resolve, runWatchlist } from "./run.js";
 import { createApp, quoteSymbols, snapshot } from "./server.js";
 import { backupHome, commitHome, restoreHome } from "./backup.js";
 import { addTo, loadWatchlist, removeFrom, saveWatchlist, watchlistBatches } from "./watchlist.js";
@@ -53,7 +53,9 @@ Usage
                                               day; --all runs all of it, as do SYMBOLS. With Kronos on and no
                                               sidecar answering, one is started for the batch. Each stock is saved as it finishes. One already run today is
                                               skipped and one that stopped part way continues, so it can be run again
-                                              after a failure; --again runs it once more beside its first call
+                                              after a failure; --again runs it once more beside its first call, outside
+                                              the day's share. --max-usd needs models with a known price (claude-code,
+                                              or a Claude API model)
   ephemeris paper [--reset]                   fill pending paper orders and show the book
   ephemeris serve [--port 4900]               the GUI, on this machine only (build it first: npm run build)
   ephemeris export --out DIR                  the GUI as a read-only page with today's data, no keys
@@ -70,6 +72,7 @@ Options
                         EPHEMERIS_KRONOS=on)
   --depth N             debate rounds for both debates: 1 shallow, 3 medium, 5 deep
   --provider NAME       ${PROVIDERS.join(", ")}
+                        (one other than .env's also leaves behind .env's models and addresses)
   --quick-model ID      model for gathering data, the risk team and scoring
   --deep-model ID       model for the deep-thinking roles
   --tiers SPLIT         paper (default: deep model for the analysts' reports, researchers, trader
@@ -242,8 +245,12 @@ async function daily(args) {
   // Each stock's timings count from its own start.
   let show;
   const onEvent = values.quiet ? undefined : (event) => (event.type === "start" ? (show = printer()) : show)?.(event);
-  // Models named on the command line win over a section's own.
-  const sections = batches.map((b) => ({ ...b, config: configFrom({ ...values, "quick-model": values["quick-model"] ?? b.models?.quick, "deep-model": values["deep-model"] ?? b.models?.deep }) }));
+  // Models named on the command line win over a section's own, which were
+  // chosen for .env's provider and so are left out under another.
+  const sections = batches.map((b) => {
+    const own = changesProvider(values) ? null : b.models;
+    return { ...b, config: configFrom({ ...values, "quick-model": values["quick-model"] ?? own?.quick, "deep-model": values["deep-model"] ?? own?.deep }) };
+  });
   const sidecar = await sidecarFor(config);
   // One notification at the very end, however the daily run ends.
   let result;

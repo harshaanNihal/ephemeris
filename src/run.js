@@ -10,7 +10,7 @@ import { NoDataError, StaleDataError, UnavailableError } from "./data/errors.js"
 import { ANALYSTS, runAnalysis } from "./graph.js";
 import { holidaysKnown, isSME, isTradingDay, lastSession, parseSymbol, resolvesOn, todayIST } from "./india.js";
 import { journalPath, newSample, openJournal } from "./journal.js";
-import { chatModel, planLimitOf } from "./llm.js";
+import { chatModel, MODEL_PRICES, planLimitOf } from "./llm.js";
 import { storeDecision } from "./memory.js";
 import { fillPending, loadLedger, locked, options, placeOrder, portfolioContext, untraded, updateLedger } from "./paper.js";
 import { canonicalDate, isHistorical } from "./pointintime.js";
@@ -18,9 +18,17 @@ import { runCost, runSettings, writeReport } from "./report.js";
 import { readCall, runDirs } from "./calls.js";
 import { parseWatchlist, watchlistSymbols } from "./watchlist.js";
 
+// The settings that only make sense with the provider they were written for.
+// The knowledge date is the old models', so it goes with them.
+const OF_PROVIDER = ["QUICK_MODEL", "DEEP_MODEL", "QUICK_PROVIDER", "DEEP_PROVIDER", "LLM_BACKEND_URL", "QUICK_BACKEND_URL", "DEEP_BACKEND_URL", "MODEL_KNOWLEDGE_DATE"];
+
+// Whether the options name a provider other than the environment's.
+export const changesProvider = (options, env = process.env) => Boolean(options.provider) && options.provider.toLowerCase() !== (env.EPHEMERIS_LLM_PROVIDER || "openrouter").toLowerCase();
+
 // Request options as the CLI flags name them, over the environment's settings.
 export function configFor(options = {}, env = process.env) {
   const merged = { ...env };
+  if (changesProvider(options, env)) for (const name of OF_PROVIDER) delete merged[`EPHEMERIS_${name}`];
   if (options.depth) merged.EPHEMERIS_MAX_DEBATE_ROUNDS = merged.EPHEMERIS_MAX_RISK_ROUNDS = String(options.depth);
   if (options.provider) merged.EPHEMERIS_LLM_PROVIDER = options.provider;
   if (options["quick-model"]) merged.EPHEMERIS_QUICK_MODEL = options["quick-model"];
@@ -148,10 +156,12 @@ export async function models(config) {
 
 // A run that stopped part way, with the sample that continues it.
 export class RunStopped extends Error {
-  constructor(cause, sample, symbol) {
+  // `usd` is what its finished calls cost, null when that is not known.
+  constructor(cause, sample, symbol, usd = null) {
     super(`${cause.message}; continue this run with --sample ${sample}, and the calls it finished cost nothing`, { cause });
     this.sample = sample;
     this.symbol = symbol;
+    this.usd = usd;
   }
 }
 
@@ -201,7 +211,7 @@ export async function analyzeOne({ config, ticker, date, analysts, sample = newS
   try {
     state = await runAnalysis({ instrument, tradeDate: date, analysts, portfolioContext: portfolio, deps: { ...deps, data, config, journal, onEvent: listen } });
   } catch (error) {
-    throw new RunStopped(error, sample, instrument.symbol);
+    throw new RunStopped(error, sample, instrument.symbol, runCost({ stages: journal.stages() }));
   } finally {
     const lost = await journal.flush();
     if (lost) say(`warning: this run's journal could not be saved (${lost.message}); if it stops, it cannot be continued`);
@@ -212,7 +222,7 @@ export async function analyzeOne({ config, ticker, date, analysts, sample = newS
   // The journal is on disk by now, so a report that cannot be written stops
   // the run and its sample continues it.
   const reportPath = await writeReport(dir, state, runSettings(config, analysts), toolLog, { sample, stages: journal.stages() }).catch((error) => {
-    throw new RunStopped(error, sample, instrument.symbol);
+    throw new RunStopped(error, sample, instrument.symbol, runCost({ stages: journal.stages() }));
   });
   // The run is saved. What follows records it elsewhere, and a failure there
   // is reported beside the run instead of costing it.
@@ -287,6 +297,12 @@ function rotation(symbols, latest, date, cycle) {
 
 const NOT_STARTED = "not started: the plan's usage limit is reached";
 
+// The models whose calls would come back with no cost: claude-code reports its
+// own, and MODEL_PRICES has the rest that are known.
+const unpriced = (config) => ["quick", "deep"]
+  .filter((tier) => (config[`${tier}Provider`] || config.llmProvider) !== "claude-code" && !MODEL_PRICES[config[`${tier}Model`]])
+  .map((tier) => config[`${tier}Model`] ?? `the unnamed ${tier} model`);
+
 // Every stock on a watchlist as of one date, one after another: the daily run.
 // `batches` are its sections, each `{ section, config, symbols }`; a batch
 // with no config of its own runs on `config`, which also says where results
@@ -295,9 +311,11 @@ const NOT_STARTED = "not started: the plan's usage limit is reached";
 // stopped part way continues it, so what it finished is not asked or paid for
 // again: the command can be started again after a failure and finishes the
 // rest. It stops starting runs once `maxRuns` have run or their cost reaches
-// `maxUsd`, and at the plan's usage limit. With `again`, a stock already run
-// that date runs once more beside its first call; the first keeps its place
-// in the memory log and the paper book.
+// `maxUsd`, and at the plan's usage limit. A limit of `maxUsd` needs every
+// cost: it is refused while a model has no known price, and no more runs start
+// once one comes back without a cost. With `again`, a stock already run
+// that date runs once more beside its first call, outside the day's share; the
+// first keeps its place in the memory log and the paper book.
 // With a `cycle` of N, each stock runs once every N sessions instead of
 // every day: a stock is due once the N-session window of its latest call has
 // closed, so its calls never share an outcome, and a stock refused before any
@@ -310,6 +328,10 @@ const NOT_STARTED = "not started: the plan's usage limit is reached";
 // blocked because a source was unreachable is tried once more after that wait:
 // no model was asked, so it costs nothing, and the Mac may have slept again.
 export async function runWatchlist({ config, batches, date, paper = false, again = false, maxRuns = Infinity, maxUsd = Infinity, cycle = 1, analyze = analyzeOne, online = async () => {}, say = () => {}, onEvent }) {
+  if (maxUsd < Infinity) {
+    const unknown = [...new Set(batches.flatMap((b) => unpriced(b.config ?? config)))];
+    if (unknown.length) throw new Error(`--max-usd cannot be kept: no price is known for ${unknown.join(", ")}; use --max-runs to limit the batch instead`);
+  }
   const saved = new Map();
   const latest = new Map();
   for await (const { symbol, stamp, dir } of runDirs(config.resultsDir)) {
@@ -322,6 +344,13 @@ export async function runWatchlist({ config, batches, date, paper = false, again
   // `ends` sorts the failures into runs that stopped and runs that were
   // blocked, for the daily run's notification; `stopped` is the plan limit.
   const result = { ran: [], skipped: [], notDue: [], failed: [], ends: { stopped: [], blocked: [] }, warnings: [], usd: 0, unpriced: false, stopped: null };
+  const spent = (symbol, usd) => {
+    if (usd != null) result.usd += usd;
+    else {
+      result.unpriced = true;
+      if (maxUsd < Infinity) say(`${symbol}: its cost is unknown, so the $${maxUsd} limit cannot be kept; no further runs start`);
+    }
+  };
   for (const batch of batches) {
     const used = batch.config ?? config;
     say(`Daily run${batch.section ? ` of ${batch.section}` : ""} as of ${date} with ${used.llmProvider}, quick ${used.quickModel}, deep ${used.deepModel}: ${batch.symbols.join(", ")}`);
@@ -347,11 +376,14 @@ export async function runWatchlist({ config, batches, date, paper = false, again
         result.notDue.push([ticker, `its last call's ${cycle}-session window closes after the close on ${waits}`]);
         continue;
       }
-      if (result.usd >= maxUsd || result.ran.length >= maxRuns) {
-        result.skipped.push([ticker, result.usd >= maxUsd ? `the $${maxUsd} limit is reached` : `the ${maxRuns}-run limit is reached`]);
+      const blind = result.unpriced && maxUsd < Infinity;
+      if (blind || result.usd >= maxUsd || result.ran.length >= maxRuns) {
+        result.skipped.push([ticker, blind ? `a run's cost is unknown, so the $${maxUsd} limit cannot be kept` : result.usd >= maxUsd ? `the $${maxUsd} limit is reached` : `the ${maxRuns}-run limit is reached`]);
         continue;
       }
-      if (ranHere >= share) {
+      // Run again today: its place in the day's share is already counted.
+      const rerun = saved.has(symbol);
+      if (!rerun && ranHere >= share) {
         result.notDue.push([ticker, capped]);
         continue;
       }
@@ -366,12 +398,11 @@ export async function runWatchlist({ config, batches, date, paper = false, again
           if (error instanceof UnavailableError) return start();
           throw error;
         });
-        ranHere++;
+        if (!rerun) ranHere++;
         result.ran.push([run.runId, run.state.final_rating]);
         for (const w of run.warnings ?? []) result.warnings.push([run.runId, w]);
-        if (run.usd == null) result.unpriced = true;
-        else result.usd += run.usd;
         say(`${symbol}: ${run.state.final_rating}${run.usd == null ? "" : `, about $${run.usd.toFixed(2)} at API prices`}`);
+        spent(symbol, run.usd);
       } catch (error) {
         // Refused before any model was asked (too little history, stale
         // prices): nothing failed, and nothing was spent.
@@ -384,6 +415,8 @@ export async function runWatchlist({ config, batches, date, paper = false, again
         if (error instanceof RunStopped) result.ends.stopped.push([ticker, error.cause.message]);
         else result.ends.blocked.push([ticker, error.message]);
         say(`${symbol}: failed: ${error.message}`);
+        // A blocked run asked no model; a stopped one spent what it recorded.
+        if (error instanceof RunStopped) spent(symbol, error.usd);
         result.stopped = planLimitOf(error)?.message ?? null;
       }
     }

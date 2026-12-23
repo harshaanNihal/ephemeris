@@ -108,6 +108,22 @@ test("the journal keeps the CLI's own cost for each call, and the run's cost add
   assert.equal(runCost({ stages: journal.stages() }), 0.5);
 });
 
+test("a character split across two chunks of the CLI's output arrives whole", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ephemeris-claude-split-"));
+  const bin = join(dir, "claude");
+  await writeFile(bin, `#!/usr/bin/env node
+const out = Buffer.from(JSON.stringify({ is_error: false, result: "\u20b9100" }));
+const cut = out.indexOf(0xe2) + 1;
+process.stdin.resume().on("end", () => {
+  process.stdout.write(out.subarray(0, cut));
+  setTimeout(() => process.stdout.write(out.subarray(cut)), 100);
+});
+`);
+  await chmod(bin, 0o755);
+  const reply = await claudeCodeChat({ model: "claude-opus-5-5", bin }).invoke([["human", "price?"]]);
+  assert.equal(reply.content, "\u20b9100");
+});
+
 test("a claude CLI that exits before reading a long prompt fails that call, not the process", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ephemeris-claude-early-"));
   const bin = join(dir, "claude");

@@ -39,3 +39,9 @@ test("KDJ matches stockstats over the same bars", () => {
     actual.forEach((v, i) => close(v, expected[i], name, i));
   }
 });
+
+test("a window with no reported volume has no VWMA, not a price of zero", async () => {
+  const { vwma } = await import("../src/indicators.js");
+  const bar = { high: 101, low: 99, close: 100, volume: null };
+  assert.ok(Number.isNaN(vwma(Array.from({ length: 20 }, () => bar)).at(-1)));
+});

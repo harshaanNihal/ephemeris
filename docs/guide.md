@@ -227,7 +227,8 @@ A section can run on its own models instead of `.env`'s: set them in
 Settings, or with `ephemeris watchlist models "Large caps"
 claude-sonnet-5-5 claude-opus-5-5` (quick, then deep; with none, `.env`'s
 again). `daily` runs each section's stocks on its models, and models named
-on the command line win over a section's.
+on the command line win over a section's. A `--provider` other than `.env`'s
+leaves every section's models out, along with `.env`'s own models and addresses.
 
 A new stock is looked up before it is saved, so a bare symbol listed only on
 BSE is saved with `.BO`, and for a name Yahoo knows by another symbol the error
@@ -276,6 +277,11 @@ ephemeris daily --paper --all                   # all of it
 ephemeris daily TCS.NS,INFY.NS --max-runs 2     # these two only
 ephemeris daily --paper --max-usd 20            # no new runs past about $20 (API prices)
 ```
+
+`--max-usd` needs a price for every model the batch uses: the claude-code
+provider reports its own cost, and the Claude API models are listed in
+`src/llm.js`. With any other model, such as the default OpenRouter pair, the
+command refuses before it starts; limit that batch with `--max-runs`.
 
 To run it after every close on a Mac, save this as
 `~/Library/LaunchAgents/in.ephemeris.daily.plist`, replace `YOUR_HOME`

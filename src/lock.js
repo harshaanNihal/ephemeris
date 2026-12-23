@@ -27,7 +27,8 @@ function alive(pid) {
 // touched it for staleMs (a holder elsewhere, or one from before owners).
 async function stale(lock, staleMs) {
   const file = join(lock, OWNER);
-  const owner = await readFile(file, "utf8").then(JSON.parse, () => null);
+  // The holder may be between creating this file and filling it: no owner yet.
+  const owner = await readFile(file, "utf8").then(JSON.parse).catch(() => null);
   if (owner?.host === hostname() && Number.isInteger(owner.pid) && !alive(owner.pid)) return true;
   const touched = await stat(owner ? file : lock).then((s) => s.mtimeMs, () => Date.now());
   return Date.now() - touched > staleMs;

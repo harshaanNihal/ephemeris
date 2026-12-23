@@ -2,10 +2,11 @@
 // the company profile and the statement time series. Only the data layer
 // talks to Yahoo.
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import YahooFinance from "yahoo-finance2";
-import { addDays, barIsFinal, isSME, istDate, nextTradingDay, plainSymbol, todayIST, YAHOO_EXCHANGES } from "../india.js";
+import { addDays, barIsFinal, isSME, istDate, lastSession, nextTradingDay, plainSymbol, todayIST, YAHOO_EXCHANGES } from "../india.js";
 import { NoDataError, StaleDataError, UnavailableError } from "./errors.js";
 
 const yf = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
@@ -45,7 +46,7 @@ async function loadHistory(symbol, cacheDir) {
     yf.chart(plainSymbol(symbol), { period1: addDays(todayIST(), -5 * 365), period2: addDays(todayIST(), 1), interval: "1d", events: "split|div" }));
   let bars = chart.quotes
     .filter((q) => q.close != null && q.open != null)
-    .map((q) => ({ date: istDate(q.date), open: q.open, high: q.high, low: q.low, close: q.close, volume: q.volume ?? 0 }));
+    .map((q) => ({ date: istDate(q.date), open: q.open, high: q.high, low: q.low, close: q.close, volume: q.volume ?? null }));
   // Yahoo's daily chart can carry the latest finished session with no close,
   // or with nothing at all, for hours after it ends (5 November 2026 was still
   // open-only the next morning, and empty for a BSE stock after the next
@@ -75,10 +76,21 @@ async function loadHistory(symbol, cacheDir) {
     const [hourly, daily, quote] = await Promise.all([recent("1h"), recent("1d"), yf.quote(symbol).catch(lost)]);
     bars = stitchRecent(repairSplits(bars, splits), { hourly: hourly ?? [], daily: daily ?? [], quote, splits });
   }
-  const record = { day: todayIST(), fetchedAt: now, complete: !missed && barIsFinal(todayIST()), bars, splits, dividends };
+  // Yahoo can be hours late with a finished session; until it has it, the
+  // download is asked again.
+  const complete = !missed && barIsFinal(todayIST()) && bars.at(-1).date >= lastSession(todayIST());
+  const record = { day: todayIST(), fetchedAt: now, complete, bars, splits, dividends };
   await mkdir(cacheDir, { recursive: true });
-  await writeFile(`${file}.tmp`, JSON.stringify(record));
-  await rename(`${file}.tmp`, file);
+  // The daily run and the server can refresh one symbol at once, so each
+  // writes its own temporary file.
+  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temp, JSON.stringify(record));
+    await rename(temp, file);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
   return record;
 }
 
@@ -86,7 +98,8 @@ async function loadHistory(symbol, cacheDir) {
 // last trade fell in that session, its price is the close. When the next
 // session has begun, the quote's previous close is that session's close (for
 // stocks only: Yahoo gave the Nifty a previous close two sessions old), and
-// the bar knows only its open and close. Null otherwise.
+// the bar knows only its open and close. With no volume either, nothing says
+// whether the stock traded, so the bar is `interim`. Null otherwise.
 export function closeFromQuote(row, quote, { previous = false } = {}) {
   if (quote?.regularMarketPrice == null || !quote.regularMarketTime) return null;
   const at = istDate(new Date(quote.regularMarketTime));
@@ -94,12 +107,12 @@ export function closeFromQuote(row, quote, { previous = false } = {}) {
     const close = quote.regularMarketPreviousClose;
     if (!previous || close == null || nextTradingDay(row.date) !== at) return null;
     const open = row.open ?? close;
-    return { date: row.date, open, high: Math.max(row.high ?? -Infinity, open, close), low: Math.min(row.low ?? Infinity, open, close), close, volume: row.volume ?? 0, source: "previousClose" };
+    return { date: row.date, open, high: Math.max(row.high ?? -Infinity, open, close), low: Math.min(row.low ?? Infinity, open, close), close, volume: row.volume ?? null, source: "previousClose", ...(row.volume == null && { interim: true }) };
   }
   return {
     date: row.date, open: row.open ?? quote.regularMarketOpen,
     high: quote.regularMarketDayHigh ?? row.high, low: quote.regularMarketDayLow ?? row.low,
-    close: quote.regularMarketPrice, volume: quote.regularMarketVolume ?? row.volume ?? 0, source: "quote",
+    close: quote.regularMarketPrice, volume: quote.regularMarketVolume ?? row.volume ?? null, source: "quote",
   };
 }
 
@@ -117,7 +130,7 @@ export function repairSplits(bars, splits) {
     const at = out.findIndex((b, i) => i > 0 && b.date >= addDays(date, -21) && b.date <= date
       && Math.abs(Math.log((out[i - 1].close / ratio) / b.open)) < Math.abs(Math.log(out[i - 1].close / b.open)));
     if (at < 0) continue;
-    out = out.map((b, i) => i >= at ? b : { ...b, open: b.open / ratio, high: b.high / ratio, low: b.low / ratio, close: b.close / ratio, volume: b.volume * ratio });
+    out = out.map((b, i) => i >= at ? b : { ...b, open: b.open / ratio, high: b.high / ratio, low: b.low / ratio, close: b.close / ratio, volume: b.volume && b.volume * ratio });
   }
   return out;
 }
@@ -189,12 +202,20 @@ export async function splitsUpTo(symbol, asOfDate, cacheDir) {
   return splits.filter((s) => s.date <= asOfDate);
 }
 
+// The bars that something kept for good may use. A bar made from a previous
+// close also holds back the bars after it: leaving out only that session would
+// let the next one stand in for it, and shift a window or a fill by a day.
+function lasting(bars) {
+  const unsure = bars.findIndex((b) => b.interim && b.source === "previousClose");
+  return (unsure < 0 ? bars : bars.slice(0, unsure)).filter((b) => !b.interim && barIsFinal(b.date));
+}
+
 // Closes in [from, to], all on today's adjustment, for scoring a past decision.
-// Outcomes and paper fills are kept for good, so here and in `quoted` an SME
-// stock's interim bars wait for the real ones, which come a session or two late.
+// Outcomes and paper fills are kept for good, so here and in `quoted`
+// interim bars wait for the real ones, which come a session or two late.
 export async function closes(symbol, from, to, cacheDir) {
   const { bars } = await history(symbol, cacheDir);
-  return bars.filter((b) => b.date >= from && b.date <= to && !b.interim && barIsFinal(b.date)).map(({ date, open, high, low, close, volume }) => ({ date, open, high, low, close, volume }));
+  return lasting(bars).filter((b) => b.date >= from && b.date <= to).map(({ date, open, high, low, close, volume }) => ({ date, open, high, low, close, volume }));
 }
 
 // Bars in [from, to] as quoted on their own dates, with the splits (bonus
@@ -206,7 +227,7 @@ export async function quoted(symbol, from, to, cacheDir) {
   const later = (date) => splits.filter((s) => s.date > date).reduce((f, s) => f * s.ratio, 1);
   const within = (x) => x.date >= from && x.date <= to;
   return {
-    bars: bars.filter((b) => within(b) && !b.interim && barIsFinal(b.date)).map((b) => {
+    bars: lasting(bars).filter(within).map((b) => {
       const f = later(b.date);
       return { date: b.date, open: b.open * f, high: b.high * f, low: b.low * f, close: b.close * f, volume: b.volume && b.volume / f };
     }),

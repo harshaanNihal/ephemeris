@@ -227,11 +227,14 @@ export function createApp({ config, data, guiDir, analyze = analyzeOne, quoteTtl
   };
 
   const send = (res, status, body) => {
+    // Spelled out before the head goes, so a body that cannot be still gets an error status.
+    const text = JSON.stringify(body);
     res.writeHead(status, { ...SECURITY, "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify(body));
+    res.end(text);
   };
   const body = async (req) => {
     let text = "";
+    req.setEncoding("utf8"); // a character split between chunks arrives whole
     for await (const chunk of req) if ((text += chunk).length > 64_000) throw new Error("request too large");
     return JSON.parse(text || "{}");
   };
@@ -276,20 +279,23 @@ export function createApp({ config, data, guiDir, analyze = analyzeOne, quoteTtl
     const info = await stat(file).catch(() => null);
     if (!info?.isFile()) return false;
     res.writeHead(200, { ...SECURITY, "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": path.startsWith("/assets/") ? "max-age=31536000, immutable" : "no-cache" });
-    createReadStream(file).pipe(res);
+    // A rebuild can take the file away after the stat.
+    createReadStream(file).on("error", () => res.destroy()).pipe(res);
     return true;
   }
 
   const server = createServer(async (req, res) => {
-    const { port } = server.address();
-    const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-    // Another site in the browser cannot reach this server: a rebound DNS name
-    // fails the Host check, and a cross-site POST fails the Origin check.
-    if (!hosts.has(req.headers.host)) return send(res, 421, { error: "unknown host" });
-    if (req.method !== "GET" && req.headers.origin && !hosts.has(req.headers.origin.replace(/^https?:\/\//, ""))) return send(res, 403, { error: "cross-site request" });
-    if (req.method !== "GET" && !req.headers["content-type"]?.startsWith("application/json")) return send(res, 415, { error: "send JSON" });
-    const url = new URL(req.url, "http://local");
+    // Nothing may throw out of here: a rejection no one handles ends the
+    // process, and any run in it.
     try {
+      const { port } = server.address();
+      const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+      // Another site in the browser cannot reach this server: a rebound DNS name
+      // fails the Host check, and a cross-site POST fails the Origin check.
+      if (!hosts.has(req.headers.host)) return send(res, 421, { error: "unknown host" });
+      if (req.method !== "GET" && req.headers.origin && !hosts.has(req.headers.origin.replace(/^https?:\/\//, ""))) return send(res, 403, { error: "cross-site request" });
+      if (req.method !== "GET" && !req.headers["content-type"]?.startsWith("application/json")) return send(res, 415, { error: "send JSON" });
+      const url = new URL(req.url, "http://local");
       if (url.pathname === "/api/job/events") {
         res.writeHead(200, { ...SECURITY, "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
         const write = (event) => res.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -312,7 +318,8 @@ export function createApp({ config, data, guiDir, analyze = analyzeOne, quoteTtl
       if (req.method === "GET" && ((await serveFile(res, url.pathname)) || (await serveFile(res, "/index.html")))) return;
       send(res, 404, { error: "the GUI is not built; run npm run build" });
     } catch (error) {
-      if (!res.headersSent) send(res, 400, { error: error.message });
+      if (res.headersSent) res.destroy();
+      else send(res, 400, { error: error.message });
     }
   });
   return server;

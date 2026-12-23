@@ -23,7 +23,8 @@ const read = () => (last.list === current && last.error === failure ? last : (la
 
 export const useWatchlist = () => useSyncExternalStore(subscribe, read);
 
-// Applies `edit` to the list the desk last kept and saves the result. Edits
+// Applies `edit` to the list the desk holds now, read again because the
+// terminal or another tab may have saved since, and saves the result. Edits
 // made in quick succession wait their turn, so each builds on the one before
 // instead of on the list as it was when its button was drawn. Resolves to the
 // list the desk kept, or rejects with its reason; a refused edit leaves the
@@ -31,8 +32,10 @@ export const useWatchlist = () => useSyncExternalStore(subscribe, read);
 let queue = Promise.resolve();
 export function updateWatchlist(edit) {
   const saved = queue.then(async () => {
-    current = await api.saveWatchlist(edit(current));
+    current = await api.watchlist();
     failure = null;
+    notify();
+    current = await api.saveWatchlist(edit(current));
     notify();
     return current;
   });

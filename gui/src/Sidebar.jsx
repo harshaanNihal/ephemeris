@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, demo, readOnly } from "./api.js";
 import { istDayMonth, pct, rupees, tone } from "./format.js";
 import { refreshQuotes, useQuotes } from "./quotes.js";
@@ -118,9 +118,27 @@ function Watchlist({ runs, openRun }) {
   );
 }
 
+// Today in India by the browser's clock, looked up again when the page is
+// returned to, so a tab left open overnight does not offer yesterday.
+function useToday() {
+  const [today, setToday] = useState(() => istDay(Date.now()));
+  const refresh = useCallback(() => setToday(istDay(Date.now())), []);
+  useEffect(() => {
+    addEventListener("focus", refresh);
+    addEventListener("visibilitychange", refresh);
+    return () => {
+      removeEventListener("focus", refresh);
+      removeEventListener("visibilitychange", refresh);
+    };
+  }, [refresh]);
+  return [today, refresh];
+}
+
 export function RunForm({ config, busy, onStart }) {
+  const [today, refreshToday] = useToday();
+  // An empty date is today: it is left out of the request and the desk uses its own.
   const [form, setForm] = useState(() => ({
-    ticker: "", date: config.today, depth: String(config.depth), provider: config.provider,
+    ticker: "", date: "", depth: String(config.depth), provider: config.provider,
     quickModel: config.quickModel ?? "", deepModel: config.deepModel ?? "", tiers: config.tiers,
     analysts: config.analysts.map((a) => a.key).filter((key) => key !== "kronos" || config.kronosUp), paper: false,
   }));
@@ -139,7 +157,7 @@ export function RunForm({ config, busy, onStart }) {
     e.preventDefault();
     setError(null);
     try {
-      const job = await api.startRun({ ...form, depth: Number(form.depth) });
+      const job = await api.startRun({ ...form, date: form.date || undefined, depth: Number(form.depth) });
       onStart(job.request);
     } catch (err) {
       setError(err.message);
@@ -148,10 +166,10 @@ export function RunForm({ config, busy, onStart }) {
   return (
     <section className="newrun" aria-labelledby="newrun-h">
       <header className="side-head"><h2 id="newrun-h">New run</h2></header>
-      <form className="runform" onSubmit={submit}>
+      <form className="runform" onSubmit={submit} onFocus={refreshToday}>
         <div className="fields">
           <label htmlFor="ticker">Ticker<input id="ticker" required autoComplete="off" spellCheck="false" placeholder="RELIANCE.NS" value={form.ticker} onChange={set("ticker")} /></label>
-          <label htmlFor="date">As of<input id="date" type="date" max={config.today} required value={form.date} onChange={set("date")} /></label>
+          <label htmlFor="date">As of<input id="date" type="date" max={today} required value={form.date || today} onChange={(e) => { const date = e.target.value; setForm((f) => ({ ...f, date: date === today ? "" : date })); }} /></label>
           <label htmlFor="depth" className="wide">Debate depth
             <select id="depth" value={form.depth} onChange={set("depth")}>
               <option value="1">Shallow, 1 round</option><option value="3">Medium, 3 rounds</option><option value="5">Deep, 5 rounds</option>

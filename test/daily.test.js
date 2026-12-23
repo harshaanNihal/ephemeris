@@ -34,7 +34,8 @@ test("the daily run stops starting runs at its run or spending limit", async () 
   const { config, asked, analyze } = await desk();
   const byRuns = await runWatchlist({ config, batches: [{ symbols: ["INFY.NS", "RELIANCE.NS"] }], date: "2026-11-06", analyze, maxRuns: 1 });
   assert.deepEqual(byRuns.skipped, [["RELIANCE.NS", "the 1-run limit is reached"]]);
-  const bySpend = await runWatchlist({ config, batches: [{ symbols: ["WIPRO.NS", "HDFCBANK.NS", "SBIN.NS"] }], date: "2026-11-07", analyze, maxUsd: 5 });
+  const priced = { ...config, llmProvider: "claude-code", quickModel: "claude-haiku-5-5", deepModel: "claude-sonnet-5-5" };
+  const bySpend = await runWatchlist({ config: priced, batches: [{ symbols: ["WIPRO.NS", "HDFCBANK.NS", "SBIN.NS"] }], date: "2026-11-07", analyze, maxUsd: 5 });
   assert.deepEqual(bySpend.ran.map(([id]) => id.split("/")[0]), ["WIPRO.NS", "HDFCBANK.NS"]);
   assert.deepEqual(asked, ["INFY.NS", "WIPRO.NS", "HDFCBANK.NS"]);
 });
@@ -270,4 +271,70 @@ test("a network that never comes back is given up on once, and each stock is the
   const result = await runWatchlist({ config, batches: [{ symbols: ["RELIANCE.NS", "INFY.NS"] }], date: "2026-11-06", analyze, online });
   assert.equal(result.ends.blocked.length, 2);
   assert.equal(probes, 3);
+});
+
+const PRICED = { llmProvider: "claude-code", quickModel: "claude-haiku-5-5", deepModel: "claude-sonnet-5-5" };
+
+test("a spending limit is refused before any run when a model has no known price", async () => {
+  const { config, asked, analyze } = await desk();
+  const batches = [{ config: { ...config, ...PRICED }, symbols: ["INFY.NS"] }, { symbols: ["SBIN.NS"] }];
+  await assert.rejects(runWatchlist({ config, batches, date: "2026-11-06", analyze, maxUsd: 5 }),
+    /--max-usd cannot be kept: no price is known for deepseek\/deepseek-v4\.1-flash, deepseek\/deepseek-v4-pro.*--max-runs/);
+  assert.deepEqual(asked, [], "not even the priced batch starts");
+  assert.equal((await runWatchlist({ config, batches, date: "2026-11-06", analyze, maxRuns: 1 })).ran.length, 1, "without the limit they run");
+});
+
+test("under a spending limit, a run with no known cost stops the batch, and a stopped run's cost counts", async () => {
+  const { RunStopped } = await import("../src/run.js");
+  const { config } = await desk();
+  const priced = { ...config, ...PRICED };
+  const batches = [{ symbols: ["INFY.NS", "RELIANCE.NS", "SBIN.NS"] }];
+  const spent = (usd) => async ({ ticker }) => {
+    throw new RunStopped(new Error("fetch failed"), "abc123", ticker, usd);
+  };
+  const counted = await runWatchlist({ config: priced, batches, date: "2026-11-06", analyze: spent(3), maxUsd: 5 });
+  assert.equal(counted.usd, 6);
+  assert.deepEqual(counted.skipped, [["SBIN.NS", "the $5 limit is reached"]]);
+  const said = [];
+  const unknown = await runWatchlist({ config: priced, batches, date: "2026-11-06", analyze: spent(null), maxUsd: 5, say: (line) => said.push(line) });
+  assert.deepEqual(unknown.failed.map(([t]) => t), ["INFY.NS"]);
+  assert.deepEqual(unknown.skipped.map(([t]) => t), ["RELIANCE.NS", "SBIN.NS"]);
+  assert.match(unknown.skipped[0][1], /cost is unknown/);
+  assert.ok(said.some((line) => /cost is unknown.*no further runs/.test(line)));
+  const unpriced = await runWatchlist({ config: priced, batches, date: "2026-11-06", analyze: async ({ ticker, date }) => ({ runId: `${ticker}/${date}_170000`, state: { final_rating: "Hold" }, usd: null }), maxUsd: 5 });
+  assert.equal(unpriced.ran.length, 1);
+});
+
+test("a run that stops part way carries what it had spent", async () => {
+  const { RunStopped } = await import("../src/run.js");
+  const { config, analyze, stop } = await firm();
+  const error = await analyze({ config, ticker: "BBB.NS", date: "2026-11-03", analysts: ["market"] }).catch((e) => e);
+  assert.ok(stop.hit && error instanceof RunStopped);
+  assert.equal(error.usd, null, "the fake models report no cost and have no price");
+});
+
+test("--again runs today's stocks outside the day's share, and the rest stay held by it", async () => {
+  const { config, asked, analyze } = await desk();
+  const batches = [{ symbols: ["TCS.NS", "INFY.NS", "SBIN.NS"] }];
+  const plain = await runWatchlist({ config, batches, date: "2026-11-06", analyze, cycle: 5 });
+  assert.deepEqual(asked, [], "TCS used the day's share of one");
+  assert.equal(plain.skipped.length, 1);
+  const again = await runWatchlist({ config, batches, date: "2026-11-06", analyze, cycle: 5, again: true });
+  assert.deepEqual(asked, ["TCS.NS"]);
+  assert.deepEqual(again.notDue.map(([t]) => t), ["INFY.NS", "SBIN.NS"]);
+});
+
+test("--provider drops the old provider's models and addresses, and keeps them for the same one", async () => {
+  const { configFor } = await import("../src/run.js");
+  const env = {
+    EPHEMERIS_QUICK_MODEL: "deepseek/deepseek-v4.1-flash", EPHEMERIS_DEEP_MODEL: "deepseek/deepseek-v4-pro",
+    EPHEMERIS_QUICK_PROVIDER: "deepseek", EPHEMERIS_DEEP_PROVIDER: "openai",
+    EPHEMERIS_LLM_BACKEND_URL: "http://a", EPHEMERIS_QUICK_BACKEND_URL: "http://b", EPHEMERIS_DEEP_BACKEND_URL: "http://c",
+    EPHEMERIS_MODEL_KNOWLEDGE_DATE: "2026-09-01",
+  };
+  const settings = (c) => [c.quickModel, c.deepModel, c.quickProvider, c.deepProvider, c.backendUrl, c.quickBackendUrl, c.deepBackendUrl, c.modelKnowledgeDate];
+  assert.deepEqual(settings(configFor({ provider: "claude-code" }, env)), ["claude-haiku-5-5", "claude-sonnet-5-5", null, null, null, null, null, null]);
+  assert.deepEqual(settings(configFor({ provider: "claude-code", "deep-model": "claude-opus-5-5" }, env)).slice(0, 2), ["claude-haiku-5-5", "claude-opus-5-5"]);
+  // An unset provider is openrouter, so naming it changes nothing.
+  assert.deepEqual(settings(configFor({ provider: "openrouter" }, env)), settings(configFor({}, env)));
 });

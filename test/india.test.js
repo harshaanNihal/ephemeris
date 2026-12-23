@@ -147,7 +147,7 @@ test("a finished session Yahoo's chart left without a close is completed from it
   // After the next open the quote has moved on, and a stock's previous close is the missing session's close.
   const empty = { date: "2026-11-05", open: null, high: null, low: null, volume: null };
   const nextDay = { regularMarketPrice: 13.14, regularMarketTime: new Date("2026-11-06T03:59:01Z"), regularMarketPreviousClose: 13.7 };
-  assert.deepEqual(closeFromQuote(empty, nextDay, { previous: true }), { date: "2026-11-05", open: 13.7, high: 13.7, low: 13.7, close: 13.7, volume: 0, source: "previousClose" });
+  assert.deepEqual(closeFromQuote(empty, nextDay, { previous: true }), { date: "2026-11-05", open: 13.7, high: 13.7, low: 13.7, close: 13.7, volume: null, source: "previousClose", interim: true });
   assert.equal(closeFromQuote(empty, nextDay), null, "an index does not take a previous close");
   assert.equal(closeFromQuote(empty, { ...nextDay, regularMarketTime: new Date("2026-11-09T04:00:00Z") }, { previous: true }), null, "two sessions on, the previous close is another day's");
 });
