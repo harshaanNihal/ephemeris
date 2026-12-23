@@ -47,6 +47,18 @@ function sellLots(lots, qty, price, fee, date) {
   return { gains, lots: kept };
 }
 
+// Lots after a split. A fraction it leaves is not a share; it leaves the newest lot.
+function splitLots(lots, ratio) {
+  // The lots of whole shares can be fractions whose sum falls a hair short.
+  const shares = Math.round(lots.reduce((s, l) => s + l.qty, 0));
+  let excess = lots.reduce((s, l) => s + l.qty * ratio, 0) - Math.floor(shares * ratio);
+  return lots.map((l) => ({ ...l, qty: l.qty * ratio, price: l.price / ratio })).reverse().map((l) => {
+    const cut = Math.min(l.qty, excess);
+    excess -= cut;
+    return { ...l, qty: l.qty - cut };
+  }).reverse().filter((l) => l.qty > 1e-9);
+}
+
 // Bars as quoted on each day, with the splits and dividends between them.
 // A data source with closes only (a test's) has no corporate actions.
 export async function quotedBars(data, symbol, from, to, cacheDir) {
@@ -103,8 +115,8 @@ export async function lastClose(data, ticker, onOrBefore, cacheDir) {
 // The splits and dividends of every holding after its last update, up to and
 // including `through`: a split on its ex-date applies before that day's open,
 // and a dividend pays the shares held at the close before its ex-date. A
-// holding is brought only as far as its last bar in the data: Yahoo can list a
-// session's bar and events days late, and a date passed is never asked again.
+// holding is brought only as far as its last bar in the data, which can come
+// days late; an event listed later than its bar is applyLate's.
 async function applyActions(ledger, data, through, cacheDir) {
   const acted = [];
   for (const [ticker, p] of Object.entries(ledger.positions)) {
@@ -119,17 +131,9 @@ async function applyActions(ledger, data, through, cacheDir) {
       .sort((a, b) => (a.date === b.date ? (a.kind === "split" ? -1 : 1) : a.date < b.date ? -1 : 1));
     for (const e of events) {
       if (e.kind === "split") {
-        const qty = Math.floor(p.qty * e.ratio);
-        acted.push({ ticker, date: e.date, kind: "split", ratio: e.ratio, qtyBefore: p.qty, qtyAfter: qty });
-        p.avgPrice /= e.ratio;
-        p.qty = qty;
-        // A fraction a split leaves is not a share; it leaves the newest lot.
-        let excess = lotsOf(p).reduce((s, l) => s + l.qty * e.ratio, 0) - qty;
-        p.lots = lotsOf(p).map((l) => ({ ...l, qty: l.qty * e.ratio, price: l.price / e.ratio })).reverse().map((l) => {
-          const cut = Math.min(l.qty, excess);
-          excess -= cut;
-          return { ...l, qty: l.qty - cut };
-        }).reverse().filter((l) => l.qty > 0);
+        const qtyBefore = p.qty;
+        Object.assign(p, { lots: splitLots(lotsOf(p), e.ratio), qty: Math.floor(p.qty * e.ratio), avgPrice: p.avgPrice / e.ratio });
+        acted.push({ ticker, date: e.date, kind: "split", ratio: e.ratio, qtyBefore, qtyAfter: p.qty });
       } else {
         const cash = p.qty * e.amount;
         ledger.cash += cash;
@@ -140,6 +144,89 @@ async function applyActions(ledger, data, through, cacheDir) {
   }
   ledger.actions = [...(ledger.actions ?? []), ...acted];
   return acted;
+}
+
+// How many days back a split or dividend is looked for again.
+const LATE_DAYS = 45;
+// Yahoo can correct an ex-date or an amount it has listed. One of the same kind
+// on the same date, or of the same size within days, is the one already
+// applied, not a second.
+const SAME_DAYS = 5;
+const sizeOf = (e) => e.ratio ?? e.amount;
+const sameEvent = (a, b) => a.kind === b.kind && (a.date === b.date
+  || (Math.abs(Date.parse(a.date) - Date.parse(b.date)) <= SAME_DAYS * 864e5 && Math.abs(sizeOf(a) / sizeOf(b) - 1) < 0.01));
+
+// One stock's fills and actions replayed from its first: the lots it leaves,
+// each sale's gain and each action's shares. Null when they do not add up.
+function replay(fills, actions) {
+  const steps = [...actions.map((a) => ({ date: a.date, action: a })), ...fills.map((o) => ({ date: o.fillDate, order: o }))]
+    .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.order ? (b.order ? 0 : 1) : b.order ? -1 : a.action.kind === "split" ? -1 : 1));
+  let lots = [];
+  let qty = 0;
+  const out = { sales: [], actions: [] };
+  for (const { date, order, action } of steps) {
+    if (order?.qty > 0) lots = [...lots, { date, qty: order.qty, price: order.fillPrice }];
+    else if (order) {
+      if (-order.qty > qty) return null;
+      const sold = sellLots(lots, -order.qty, order.fillPrice, order.fee ?? 0, date);
+      lots = sold.lots;
+      out.sales.push([order, sold.gains]);
+    } else if (action.kind === "split") {
+      const qtyAfter = Math.floor(qty * action.ratio);
+      lots = splitLots(lots, action.ratio);
+      out.actions.push({ ...action, qtyBefore: qty, qtyAfter });
+      qty = qtyAfter;
+    } else out.actions.push({ ...action, qty, cash: qty * action.amount });
+    qty += order?.qty ?? 0;
+  }
+  return { ...out, lots, qty };
+}
+
+// Yahoo can list a split or dividend after its session's bar, when the book
+// is already past that date. Each stock held, or sold lately, is looked at
+// again for one the book lacks, and its history is replayed with it: the
+// shares held then, and what later fills and dividends did, follow from that.
+async function applyLate(ledger, data, today, cacheDir) {
+  const added = [];
+  const filled = Map.groupBy(ledger.orders.filter((o) => o.status === "filled"), (o) => o.ticker);
+  for (const [ticker, fills] of filled) {
+    const position = ledger.positions[ticker];
+    const upTo = position ? position.through : fills.map((o) => o.fillDate).sort().at(-1);
+    const from = addDays(today, -LATE_DAYS);
+    if (!upTo || upTo < from) continue;
+    const mine = (ledger.actions ?? []).filter((a) => a.ticker === ticker);
+    // Two fills on one date can stand in the order they were placed or decided.
+    const inOrder = [fills, fills.toSorted((a, b) => (a.decidedOn < b.decidedOn ? -1 : a.decidedOn > b.decidedOn ? 1 : 0))].find((f) => replay(f, mine));
+    const before = inOrder && replay(inOrder, mine);
+    // A book whose fills do not give its shares cannot be replayed.
+    if (!before || before.qty !== (position?.qty ?? 0)) continue;
+    // No prices for a stock already sold must not stop the rest of the book.
+    const quoted = await quotedBars(data, ticker, from, upTo, cacheDir).catch(() => null);
+    if (!quoted) continue;
+    const { splits, dividends } = quoted;
+    const listed = [...splits.map((e) => ({ ticker, date: e.date, kind: "split", ratio: e.ratio })), ...dividends.map((e) => ({ ticker, date: e.date, kind: "dividend", amount: e.amount }))];
+    // An applied event Yahoo no longer lists has been moved or restated, so a
+    // new one of its kind is taken as that one: better one missed than paid twice.
+    const restated = (kind) => mine.some((a) => a.kind === kind && a.date >= from && a.date <= upTo && !listed.some((e) => sameEvent(a, e)));
+    const late = listed.filter((e) => !mine.some((a) => sameEvent(a, e)) && !restated(e.kind));
+    if (!late.length) continue;
+    const after = replay(inOrder, [...mine, ...late]);
+    if (!after) continue;
+    // One from a day the stock was not held changes nothing and is not kept.
+    const kept = after.actions.filter((a) => (a.kind === "split" ? a.qtyBefore : a.qty) > 0);
+    const news = kept.filter((a) => late.some((e) => e.kind === a.kind && e.date === a.date));
+    if (!news.length) continue;
+    const paid = (actions) => actions.reduce((s, a) => s + (a.cash ?? 0), 0);
+    ledger.cash += paid(kept) - paid(mine);
+    // Sales before the first of them stand as they were recorded.
+    const first = news.map((a) => a.date).sort()[0];
+    for (const [order, gains] of after.sales.filter(([o]) => o.fillDate >= first)) Object.assign(order, { realized: gains.short + gains.long, gains });
+    ledger.actions = [...(ledger.actions ?? []).filter((a) => a.ticker !== ticker), ...kept];
+    if (after.qty) ledger.positions[ticker] = { ...position, qty: after.qty, avgPrice: averageOf(after.lots), opened: position?.opened ?? after.lots[0].date, lots: after.lots, through: upTo };
+    else delete ledger.positions[ticker];
+    added.push(...news);
+  }
+  return added;
 }
 
 async function equityAt(ledger, data, date, cacheDir) {
@@ -165,7 +252,7 @@ export const untraded = (bar) => bar.volume === 0;
 // of its session's volume. Returns what it filled and what it applied.
 export async function fillPending(ledger, data, { costBps, cacheDir, maxVolumeShare = 0.1, today = todayIST() }) {
   const filled = [];
-  const acted = [];
+  const acted = await applyLate(ledger, data, today, cacheDir);
   // Fills go in the order they happened, not the order they were decided: an
   // order held at its band for days fills after later decisions do, and the
   // actions between are applied to the book as it stood.

@@ -247,6 +247,79 @@ test("a late order is skipped when its held stock has paid a dividend since, and
   assert.deepEqual(book.positions["X.NS"], held);
 });
 
+// What the book should come to is the same history with the event listed on time.
+const lateAndOnTime = async (events) => {
+  const bars = { "X.NS": [day("2026-10-05", 100), day("2026-10-06", 100), day("2026-10-07", 50), day("2026-10-08", 50), day("2026-10-09", 60)] };
+  const run = async (listedFrom) => {
+    const book = ledger();
+    placeOrder(book, { ticker: "X.NS", decidedOn: "2026-10-04", rating: "Buy" });
+    for (const today of ["2026-10-05", "2026-10-06", "2026-10-07", "2026-10-08", "2026-10-09", "2026-10-09"]) {
+      const until = Object.fromEntries(Object.entries(bars).map(([t, b]) => [t, b.filter((x) => x.date <= today)]));
+      await fillPending(book, quotedData({ bars: until, ...(today >= listedFrom && events) }), { costBps: 0, today });
+    }
+    return book;
+  };
+  return [await run("2026-10-09"), await run("2026-10-05")];
+};
+
+test("a split or dividend listed after its session's bar is still applied, once", async () => {
+  const [late, onTime] = await lateAndOnTime({ splits: { "X.NS": [{ date: "2026-10-07", ratio: 2 }] }, dividends: { "X.NS": [{ date: "2026-10-08", amount: 5 }] } });
+  assert.deepEqual([onTime.positions["X.NS"].qty, onTime.cash], [2000, 910_000]);
+  assert.deepEqual([late.positions, late.cash, late.actions], [onTime.positions, onTime.cash, onTime.actions]);
+});
+
+test("a dividend listed after the stock was sold pays the shares held before its ex-date", async () => {
+  const book = { ...ledger(), orders: [
+    { ticker: "X.NS", decidedOn: "2026-10-02", status: "filled", fillDate: "2026-10-05", fillPrice: 100, qty: 100, fee: 0 },
+    { ticker: "X.NS", decidedOn: "2026-10-07", status: "filled", fillDate: "2026-10-08", fillPrice: 100, qty: -100, fee: 0 }] };
+  const data = quotedData({ bars: { "X.NS": [day("2026-10-08", 100)] }, dividends: { "X.NS": [{ date: "2026-10-07", amount: 5 }] } });
+  for (const pass of [1, 2]) await fillPending(book, data, { costBps: 0, today: "2026-10-09" });
+  assert.deepEqual([book.cash, book.actions.length, book.positions], [1_000_500, 1, {}]);
+});
+
+const filled = (fillDate, qty, fillPrice, rest) => ({ ticker: "X.NS", decidedOn: addDays(fillDate, -1), status: "filled", fillDate, fillPrice, qty, fee: 0, ...rest });
+
+test("two splits leave the lots adding up to the shares held", async () => {
+  const lots = [{ date: "2026-10-01", qty: 1, price: 100 }, { date: "2026-10-02", qty: 6, price: 100 }];
+  const book = { ...ledger(), positions: { "X.NS": { qty: 7, avgPrice: 100, opened: "2026-10-01", through: "2026-10-05", lots } } };
+  const data = quotedData({ bars: { "X.NS": [day("2026-10-09", 42)] }, splits: { "X.NS": [{ date: "2026-10-07", ratio: 1.2 }, { date: "2026-10-09", ratio: 2 }] } });
+  await fillPending(book, data, { costBps: 0, today: "2026-10-09" });
+  const held = book.positions["X.NS"];
+  assert.equal(held.qty, 16);
+  assert.ok(Math.abs(held.lots.reduce((s, l) => s + l.qty, 0) - 16) < 1e-9);
+});
+
+test("a sold stock with no prices does not stop another's order", async () => {
+  const book = { ...ledger(), orders: [filled("2026-10-05", 10, 100, { ticker: "GONE.BO" }), filled("2026-10-06", -10, 100, { ticker: "GONE.BO" })] };
+  placeOrder(book, { ticker: "X.NS", decidedOn: "2026-10-07", rating: "Buy" });
+  const source = quotedData({ bars: { "X.NS": [day("2026-10-08", 100)] } });
+  const data = { ...source, quoted: async (t, ...rest) => { if (t === "GONE.BO") throw new Error("no data"); return source.quoted(t, ...rest); } };
+  assert.equal((await fillPending(book, data, { costBps: 0, today: "2026-10-08" })).filled.length, 1);
+});
+
+test("a late dividend is paid whatever order two fills of one day stand in, and leaves earlier sales alone", async () => {
+  const sale = filled("2026-10-07", -100, 120, { decidedOn: "2026-10-06", realized: 1, gains: { short: 1, long: 0 } });
+  const book = { ...ledger(), positions: { "X.NS": { qty: 50, avgPrice: 100, opened: "2026-10-08", through: "2026-10-12" } },
+    orders: [sale, filled("2026-10-07", 100, 100, { decidedOn: "2026-10-05" }), filled("2026-10-08", 50, 100)] };
+  await fillPending(book, quotedData({ bars: { "X.NS": [day("2026-10-12", 100)] }, dividends: { "X.NS": [{ date: "2026-10-10", amount: 5 }] } }), { costBps: 0, today: "2026-10-12" });
+  assert.deepEqual([book.cash, book.positions["X.NS"].qty, book.orders[0].realized], [1_000_250, 50, 1]);
+});
+
+test("a dividend Yahoo restates to another date and amount is not paid twice", async () => {
+  const book = { ...ledger(), positions: { "X.NS": { qty: 100, avgPrice: 100, opened: "2026-10-01", through: "2026-10-12" } }, orders: [filled("2026-10-01", 100, 100)],
+    actions: [{ ticker: "X.NS", date: "2026-10-10", kind: "dividend", amount: 5, qty: 100, cash: 500 }] };
+  await fillPending(book, quotedData({ bars: { "X.NS": [day("2026-10-12", 100)] }, dividends: { "X.NS": [{ date: "2026-10-11", amount: 5.1 }] } }), { costBps: 0, today: "2026-10-12" });
+  assert.deepEqual([book.cash, book.actions.length], [1_000_000, 1]);
+});
+
+test("an ex-date Yahoo corrects by a day is not applied twice", async () => {
+  const book = { ...ledger(), positions: { "X.NS": { qty: 100, avgPrice: 100, opened: "2026-10-05", through: "2026-10-08" } },
+    orders: [{ ticker: "X.NS", decidedOn: "2026-10-02", status: "filled", fillDate: "2026-10-05", fillPrice: 100, qty: 100, fee: 0 }],
+    actions: [{ ticker: "X.NS", date: "2026-10-07", kind: "dividend", amount: 5, qty: 100, cash: 500 }] };
+  await fillPending(book, quotedData({ bars: { "X.NS": [day("2026-10-08", 100)] }, dividends: { "X.NS": [{ date: "2026-10-06", amount: 5 }] } }), { costBps: 0, today: "2026-10-08" });
+  assert.deepEqual([book.cash, book.actions.length], [1_000_000, 1]);
+});
+
 test("two orders for one stock due in one pass fill in date order", async () => {
   const book = ledger();
   placeOrder(book, { ticker: "X.NS", decidedOn: "2026-10-06", rating: "Sell" });

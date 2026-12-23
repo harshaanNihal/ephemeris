@@ -155,6 +155,7 @@ test("a finished session Yahoo's chart left without a close is completed from it
 test("a year with no NSE holiday list is asked for, and next year's not before 15 December", async () => {
   const { holidaysDue } = await import("../src/india.js");
   assert.equal(holidaysDue("2026-07-01"), null);
-  assert.equal(holidaysDue("2026-12-14"), null);
+  assert.equal(holidaysDue("2027-12-14"), null);
+  assert.match(holidaysDue("2027-12-15"), /2028/);
   assert.match(holidaysDue("2025-12-14"), /2025/);
 });
