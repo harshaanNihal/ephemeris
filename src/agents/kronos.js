@@ -6,7 +6,9 @@
 import { formatINR, holidaysKnown, nextTradingDay } from "../india.js";
 import { kronosNotes, SHORT_HISTORY } from "./kronosNotes.js";
 
-const LOOKBACK = 400; // the official daily example's lookback; the sidecar's context caps it
+// Kronos pulls a daily forecast toward the mean of the candles it is given, so
+// a long window turns any trend into a false reversal (docs/kronos.md, Measured).
+const LOOKBACK = 120;
 const SHOWN = 60; // past candles kept for the chart
 const SAMPLING = { T: 0.6, top_p: 0.9, seed: 0 }; // the paper's price-forecasting settings (Table 6)
 // "The pre-training data for Kronos extends up to June 2024" (arXiv:2508.02739, appendix D).
@@ -56,7 +58,7 @@ export function sideBySide(forecasts) {
     "| Model | Direction | Median move | 10th to 90th percentile | Paths up |", "|---|---|---:|---:|---:|",
     ...forecasts.map((f) => `| ${f.model.replace("NeoQuasar/", "")} | ${f.direction} | ${pct(f.move)} | ${pct(f.low)} to ${pct(f.high)} | ${f.pathsUp} of ${f.samples} |`), "",
     agree ? `The models agree: ${forecasts[0].direction.toLowerCase()}.`
-      : "The models do not agree on the direction, and each is more certain than that allows: give Kronos no weight in this decision.",
+      : "The models do not agree on the direction, and each is more certain than that allows: give this forecast no weight.",
   ].join("\n");
 }
 
@@ -69,7 +71,7 @@ export function renderKronos(f) {
     `- **Range, 10th to 90th percentile**: ${formatINR(end.p10)} to ${formatINR(end.p90)} (${pct(f.low)} to ${pct(f.high)}).`, "",
     "| Day | Date | Median close | 10th percentile | 90th percentile |", "|---:|---|---:|---:|---:|",
     ...f.steps.map((s, i) => `| ${i + 1} | ${s.date} | ${formatINR(s.close)} | ${formatINR(s.p10)} | ${formatINR(s.p90)} |`), "",
-    "Kronos is a statistical model of past candles only: it reads no news, filings or results. Weigh it as one signal beside the analysts' reports, never as a decision on its own.",
+    "Kronos is a statistical model of past candles only: it reads no news, filings or results. It is shown and scored, and the agents who make the call do not read it.",
     ...kronosNotes(f).flatMap((n) => ["", `**${n.title}**: ${n.text}`]),
   ].join("\n");
 }

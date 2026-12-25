@@ -141,12 +141,12 @@ ephemeris --help
 
 ## Kronos
 
-The Kronos analyst forecasts the next five trading days from the last 400
+The Kronos analyst forecasts the next five trading days from the last 120
 daily candles with [Kronos-small](https://github.com/shiyu-coder/Kronos)
 (or Kronos-base, the largest released, with `EPHEMERIS_KRONOS_MODEL=base`), run
 on your computer's CPU. Twenty sampled paths give a direction, a median move and a
-10th to 90th percentile range. The report goes to the two debates as one
-signal; it never makes the call. It needs Python, kept to its own sidecar. The commands below use
+10th to 90th percentile range. The forecast is shown and
+scored, but the agents who make the call do not read it. It needs Python, kept to its own sidecar. The commands below use
 [uv](https://docs.astral.sh/uv/) and Python 3.13.
 The commands put the clone in `~/workspace/Kronos`; for another folder, set
 `EPHEMERIS_KRONOS_DIR`. It has been run on macOS only:

@@ -113,7 +113,7 @@ flowchart TD
     sentiment["Sentiment Analyst"]
     news["News Analyst"]
     fundamentals["Fundamentals Analyst"]
-    kronos["Kronos Analyst, off by default"]
+    kronos["Kronos Analyst, off by default, scored only"]
     memory["Memory Log: lessons from past calls"]
     market ~~~ fundamentals
     sentiment ~~~ kronos
@@ -134,7 +134,7 @@ flowchart TD
 - Each analyst writes one report. The market analyst reads price and indicators, the
   sentiment analyst news and social posts, the news analyst company and macro news, and the
   fundamentals analyst the company's figures. The optional Kronos analyst adds a forecast from
-  a local price model.
+  a local price model, which is shown and scored but not read by the agents after it.
 - Two researchers argue the bull (for) and bear (against) cases. The Research Manager picks.
 - The Trader proposes an entry and a stop (the price at which to get out) in rupees.
 - The risk team debates the proposal, and the Portfolio Manager makes the call.

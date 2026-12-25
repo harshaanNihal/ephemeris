@@ -45,7 +45,7 @@ The only India-only port of TradingAgents, built from a spec reverse engineered 
 - The local server binds to this machine only. LLM keys stay in `.env` and never reach the browser or the snapshot.
 - Some data cannot be point-in-time (company profile, social posts, statement restatements); reports say so and the GUI must not hide it.
 - Backtests and settlement run from the CLI or the GUI; backtest sweeps are long (one run per cell).
-- Kronos is an optional fifth analyst, run by a local Python sidecar the user starts with `ephemeris kronos`. Its forecast is one signal in the debate, never the call. When the sidecar is off or down, runs go on without it and say so. A forecast dated before July 2024 falls inside Kronos's training data and must be shown as not point-in-time.
+- Kronos is an optional fifth analyst, run by a local Python sidecar the user starts with `ephemeris kronos`. Its forecast is shown beside the call and scored; the debates do not read it. When the sidecar is off or down, runs go on without it and say so. A forecast dated before July 2024 falls inside Kronos's training data and must be shown as not point-in-time.
 - Live prices come from Yahoo, delayed 15 minutes, and are for display only: no agent reads them. They refresh every 30 seconds only while NSE is open and the tab is showing; the time of each quote is always shown. An exported page carries the prices at export.
 
 ## Brand Commitments

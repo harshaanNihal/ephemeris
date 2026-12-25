@@ -13,11 +13,8 @@ const reports = (s) => ({
   fundamentals: reportOr(s.fundamentals_report, "fundamentals"),
 });
 
-// Kronos's forecast joins a prompt only when it ran, so a run without it reads
-// exactly as one did before Kronos existed.
-const kronos = (s, label) => ((s.kronos_report ?? "").trim()
-  ? `${label} (a statistical forecast from price history alone, one signal among several): ${s.kronos_report.trim()}\n`
-  : "");
+// Kronos's forecast stays out of these prompts until its record beats guessing
+// no change (docs/kronos.md).
 
 // An empty reply is retried once; if it is still empty the turn says so, so the
 // next speaker is not left to imagine an argument (spec 08, observation 6).
@@ -56,7 +53,7 @@ Market research report: ${r.market}
 Social media sentiment report: ${r.sentiment}
 Latest news report: ${r.news}
 Company fundamentals report: ${r.fundamentals}
-${kronos(state, "Kronos candlestick forecast")}Conversation history of the debate: ${debate.history}
+Conversation history of the debate: ${debate.history}
 Last ${opponent.split(" ")[0]} argument: ${openingOr(debate.current_response, opponent)}
 Use this information to deliver a compelling ${side.toLowerCase()} argument, ${bull ? "refute the bear's concerns, and engage in a dynamic debate that demonstrates the strengths of the bull position" : "refute the bull's claims, and engage in a dynamic debate that demonstrates the risks and weaknesses of investing in the stock"}.
 ${languageInstruction(config.outputLanguage)}`;
@@ -119,7 +116,7 @@ Market Research Report: ${r.market}
 Social Media Sentiment Report: ${r.sentiment}
 Latest News Report: ${r.news}
 Company Fundamentals Report: ${r.fundamentals}
-${kronos(state, "Kronos Candlestick Forecast")}Here is the current conversation history: ${risk.history} ${last}. If there are no responses from the other viewpoints yet, present your own argument based on the available data.
+Here is the current conversation history: ${risk.history} ${last}. If there are no responses from the other viewpoints yet, present your own argument based on the available data.
 
 ${close} Output conversationally as if you are speaking without any special formatting.${languageInstruction(config.outputLanguage)}`;
     const argument = `${stance} Analyst: ${said(await invokeText(modelFor(deps, "risk"), prompt), `The ${stance} Analyst`)}`;

@@ -37,7 +37,7 @@ export async function settleKronos({ config, data }) {
       const score = scoreForecast(f, closes);
       if (!score) continue;
       const entry = {
-        runId: id, symbol, asOf: f.asOf, horizon: f.horizon, model: f.model, direction: f.direction,
+        runId: id, symbol, asOf: f.asOf, horizon: f.horizon, lookback: f.lookback, model: f.model, direction: f.direction,
         move: f.move, low: f.low, high: f.high, shortHistory: Boolean(f.shortHistory), pointInTime: f.pointInTime,
         ...score, scoredAt: new Date().toISOString(),
       };

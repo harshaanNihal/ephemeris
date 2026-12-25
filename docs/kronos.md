@@ -3,8 +3,8 @@
 Kronos is a foundation model for candlesticks (K-lines) by Yu Shi and
 colleagues: [github.com/shiyu-coder/Kronos](https://github.com/shiyu-coder/Kronos),
 MIT licence, paper [arXiv:2508.02739](https://arxiv.org/abs/2508.02739)
-(AAAI 2026). Not Amazon's Chronos. Ephemeris uses it as one extra signal for
-the debate. It never makes the call.
+(AAAI 2026). Not Amazon's Chronos. Ephemeris shows its
+forecast beside the desk's call and scores it. It has no part in the call.
 
 The clone is at `~/workspace/Kronos`, pinned at `67b630e` (13 April 2026),
 read-only, like the TradingAgents clone. Its virtualenv is
@@ -98,8 +98,8 @@ as a small sidecar the app calls over HTTP.
 - **Start it** with `ephemeris kronos`. Nothing starts it on its own.
 - **The analyst** (`src/agents/kronos.js`) is the fifth analyst, `kronos`. It
   runs beside the other four, only when `EPHEMERIS_KRONOS=on`.
-  - It takes the last 400 daily candles (the official daily example's
-    lookback, within the 512 context) from `barsAsOf`. It needs at least 20;
+  - It takes the last 120 daily candles from `barsAsOf`, not the 400 of the
+    official daily example (see [Measured](#measured)). It needs at least 20;
     a forecast read from fewer than 60 (a recent listing) is flagged as short
     history in the report and the GUI, since Kronos's own daily tests read 40. That's the same
     point-in-time, split-adjusted data the Market Analyst reads; Kronos gets
@@ -115,12 +115,13 @@ as a small sidecar the app calls over HTTP.
     - a band for each day.
   - The report is plain markdown built from those numbers. No model writes
     it, so it costs no credits and can't make figures up.
-- **In the debate.** The report goes to the Bull and Bear researchers and the
-  three risk analysts, labelled as a statistical forecast from price history
-  alone. The Trader and the Portfolio Manager see it only through the debate.
+- **Not in the debate.** Until 26 December 2026 the Bull and Bear researchers
+  and the three risk analysts read the report. No agent reads it now, because
+  its record is no better than guessing no change (see [Measured](#measured)).
+  It can go back in once it clearly beats that guess over about 100 new
+  forecasts.
 - **When the sidecar is off or down.** The analyst checks `/health` first. If
-  that fails it warns and writes nothing, and the run is the same as one
-  without Kronos: the prompts don't change.
+  that fails it warns and writes nothing, and the run goes on.
 - **What a run saves.** The forecast (median candles, the band, each
   sampled path's closes, the input candles shown in the chart, the model,
   horizon and seed) is saved in the
@@ -129,7 +130,7 @@ as a small sidecar the app calls over HTTP.
 
 ## Measured
 
-On a Mac CPU, with 400 candles, 5 days and 20 paths (November 2026):
+On a Mac CPU, with 400 candles (the lookback then), 5 days and 20 paths (November 2026):
 
 Kronos-small took about 5 s a forecast and Kronos-base about 8 s. The same seed
 gave the same forecast.
@@ -144,9 +145,36 @@ act on. The paper ranks base slightly ahead of small (average IC 0.0435 against
 
 To compare them, set `EPHEMERIS_KRONOS_MODEL=base,small`. One sidecar loads
 both, each run asks both, the first is the forecast drawn, and the report sets
-them side by side. When they disagree on the direction, the report tells the
-debate to give Kronos no weight. Each model's forecast is scored on its own in
+them side by side. When they disagree on the direction, the report says
+to give the forecast no weight. Each model's forecast is scored on its own in
 the Kronos record, so the record shows which earns its place.
+
+### The lookback
+
+Until December 2026 Ephemeris sent 400 candles. Kronos pulls a daily forecast
+toward the average price of the candles it reads
+([issue 422](https://github.com/shiyu-coder/Kronos/issues/422)), so after a
+long rise it forecast a large, false fall, and after a long fall a false rise. On 26 December 2026 the desk's own
+past forecasts were made again with 120 candles and compared with what prices
+did over the next 5 sessions:
+
+| Model | Forecasts | Mean error, 400 candles | Mean error, 120 candles | Mean error, guessing no change |
+|---|---:|---:|---:|---:|
+| Kronos-small | 85 | 9.4% | 5.9% | 5.7% |
+| Kronos-base | 76 | 17.5% | 5.8% | 5.5% |
+
+With 400 candles, 15 and 24 of those forecasts were moves over 10%; with 120,
+none were. The direction was right about half the time either way. So the
+shorter window stops the false swings, but on this sample Kronos still does no
+better than guessing no change.
+
+The upstream code also leaves the model in training mode
+([issue 415](https://github.com/shiyu-coder/Kronos/issues/415)) and drops
+positions in one attention layer
+([issue 423](https://github.com/shiyu-coder/Kronos/issues/423)). Correcting
+both did not improve the forecasts here, so the sidecar runs the upstream code
+as it is. Each new line of the record holds its `lookback`, to tell the two
+settings apart.
 
 ## The Kronos record
 

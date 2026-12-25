@@ -47,7 +47,7 @@ async function run(url, tradeDate = "2026-11-03") {
   const data = { ...fakeData(), bars: async () => bars(450, tradeDate) };
   const state = await runAnalysis({ instrument, tradeDate, analysts: ["market", "kronos"], deps: { quick: model, deep: model, data, config, onEvent: (e) => events.push(e) } });
   const bull = model.calls.find((c) => c.includes("You are a Bull Analyst"));
-  return { state, events, bull };
+  return { state, events, bull, prompts: model.calls };
 }
 
 test("the summary takes the median path, the 10th to 90th percentile range and the share of paths that end up", () => {
@@ -76,12 +76,12 @@ test("Kronos is offered only when it is turned on", () => {
   assert.throws(() => parseAnalysts("kronos", { kronos: false }), /EPHEMERIS_KRONOS=on/);
 });
 
-test("the forecast reaches the debate as a labelled signal and the state for the chart", async () => {
+test("the forecast reaches the report and the chart, and no agent's prompt", async () => {
   const sidecar = await fakeSidecar();
   try {
-    const { state, bull } = await run(sidecar.url);
+    const { state, prompts } = await run(sidecar.url);
     const [request] = sidecar.seen;
-    assert.equal(request.candles.length, 400);
+    assert.equal(request.candles.length, 120);
     assert.deepEqual(request.future, ["2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09", "2026-11-11"]);
     assert.equal(request.samples, 20);
     const f = state.kronos_forecast;
@@ -93,7 +93,8 @@ test("the forecast reaches the debate as a labelled signal and the state for the
     assert.equal(f.direction, "No clear direction");
     assert.equal(f.pointInTime, true);
     assert.match(state.kronos_report, /^\*\*Kronos forecast\*\*: NeoQuasar\/Kronos-small, 20 sampled paths over the next 5 NSE trading days \(to 2026-11-11\)/);
-    assert.match(bull, /Kronos candlestick forecast \(a statistical forecast from price history alone, one signal among several\): \*\*Kronos forecast\*\*/);
+    assert.ok(prompts.length > 5);
+    assert.deepEqual(prompts.filter((p) => /kronos/i.test(p)), []);
   } finally {
     sidecar.close();
   }
@@ -207,7 +208,7 @@ test("with two models loaded, each forecasts the same candles, both are kept and
   assert.deepEqual(asked, ["base", "small"]);
   assert.deepEqual(out.kronos_forecasts.map((f) => [f.model, f.direction]), [["NeoQuasar/Kronos-base", "Up"], ["NeoQuasar/Kronos-small", "Down"]]);
   assert.equal(out.kronos_forecast.model, "NeoQuasar/Kronos-base", "the first model is the one drawn");
-  assert.match(out.kronos_report, /do not agree on the direction[^]*give Kronos no weight/);
+  assert.match(out.kronos_report, /do not agree on the direction[^]*give this forecast no weight/);
   assert.equal(sideBySide([out.kronos_forecasts[0]]), "");
 
   const home = await mkdtemp(join(tmpdir(), "ephemeris-kronos2-"));

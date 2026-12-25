@@ -41,7 +41,7 @@ export function KronosPanel({ state, plan, compact }) {
   // Another model on the same candles that points elsewhere weakens the signal;
   // say so where the signal is read, not only in the fine print.
   const others = (state.kronos_forecasts ?? []).filter((k) => k.model !== f.model && k.direction !== f.direction);
-  // The desk's call leads; Kronos sits beside it at a smaller size, one signal in the debate.
+  // The desk's call leads; Kronos sits beside it at a smaller size, for comparison.
   const signal = (
     <div>
       <h3>Kronos signal</h3>
@@ -79,7 +79,7 @@ export function KronosPanel({ state, plan, compact }) {
             <div><dt>Seed</dt><dd>{f.seed}</dd></div>
           </dl>
         </details>
-        <p className="meta">Price history only, no news: one signal in the debate, never the call.</p>
+        <p className="meta">Price history only, no news: for comparison with the desk's call.</p>
         {kronosNotes(f, asOf).map((n) => <p key={n.kind} className="caution" role="note">{n.title}: {n.text}</p>)}
       </div>
     </div>

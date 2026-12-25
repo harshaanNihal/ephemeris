@@ -1,5 +1,5 @@
-// A run's path through the firm drawn as a metro route. The five analyst
-// lines fan in, the route splits into the bull and bear tracks and rejoins at
+// A run's path through the firm drawn as a metro route. Four analyst lines fan
+// in, Kronos's stops short because the debates do not read it, the route splits into the bull and bear tracks and rejoins at
 // the Research Manager, runs on to the Trader, splits again into the three
 // risk tracks and ends at the Portfolio Manager. Station state comes from the
 // graph's finished-node events.
@@ -53,7 +53,7 @@ const ACROSS = {
   kind: "across", box: "0 0 940 250",
   analysts: ANALYST_LINES.map((l) => {
     const dy = Math.abs(l.y - MID);
-    return { ...l, d: dy ? `M24 ${l.y}H${JOIN - dy}L${JOIN} ${MID}` : `M24 ${MID}H${JOIN}`, x: 24, sy: l.y, lx: 40, ly: l.y - 10, anchor: "start" };
+    return { ...l, d: l.key === "kronos" ? `M24 ${l.y}H120` : dy ? `M24 ${l.y}H${JOIN - dy}L${JOIN} ${MID}` : `M24 ${MID}H${JOIN}`, x: 24, sy: l.y, lx: 40, ly: l.y - 10, anchor: "start" };
   }),
   stops: [
     { key: "bull", stage: "debate", label: "Bull researcher", x: 400, y: 74, lx: 400, ly: 60, anchor: "middle" },
@@ -84,7 +84,7 @@ const DOWN = {
   kind: "down", box: "0 0 340 730",
   analysts: ANALYST_LINES.map((l, i) => {
     const x = 122 + 24 * i, sy = 24 + 28 * i, dx = Math.abs(x - CX);
-    return { ...l, d: dx ? `M${x} ${sy}V${FAN - dx}L${CX} ${FAN}` : `M${x} ${sy}V${FAN}`, x, sy, lx: x + 14, ly: sy + 5, anchor: "start" };
+    return { ...l, d: l.key === "kronos" ? `M${x} ${sy}V${sy + 30}` : dx ? `M${x} ${sy}V${FAN - dx}L${CX} ${FAN}` : `M${x} ${sy}V${FAN}`, x, sy, lx: x + 14, ly: sy + 5, anchor: "start" };
   }),
   stops: [
     { key: "bull", stage: "debate", label: "Bull researcher", x: 136, y: 284, lx: 122, ly: 289, anchor: "end" },

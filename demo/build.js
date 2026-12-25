@@ -136,7 +136,7 @@ function forecast(history, next) {
   });
   return {
     model: "NeoQuasar/Kronos-small", tokenizer: "NeoQuasar/Kronos-Tokenizer-base", revision: null, context: 512,
-    lookback: Math.min(400, history.length), horizon: 5, seed: 0, T: 0.6, top_p: 0.9,
+    lookback: Math.min(120, history.length), horizon: 5, seed: 0, T: 0.6, top_p: 0.9,
     asOf: last.date, lastClose: last.close, pointInTime: true, shortHistory: false, calendarKnown: true,
     history: history.slice(-60).map(({ date, open, high, low, close }) => ({ date, open, high, low, close })),
     paths: paths.map((p) => p.map((row) => row[3])),
