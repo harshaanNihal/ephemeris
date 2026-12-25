@@ -7,7 +7,7 @@ import { tool } from "@langchain/core/tools";
 import { z } from "zod";
 import { claudeCodeChat } from "../src/claudeCode.js";
 import { forNode, openJournal } from "../src/journal.js";
-import { isTimeout, invokeStructured } from "../src/llm.js";
+import { PlanLimitError, isTimeout, invokeStructured } from "../src/llm.js";
 import { toolLoop } from "../src/agents/analysts.js";
 import { runCost } from "../src/report.js";
 
@@ -131,4 +131,16 @@ test("a claude CLI that exits before reading a long prompt fails that call, not 
   await chmod(bin, 0o755);
   const chat = claudeCodeChat({ model: "claude-opus-5-5", bin });
   await assert.rejects(chat.invoke([["human", "x".repeat(4 * 1024 * 1024)]]), /claude exited with 2: error: unknown option --safe-mode/);
+});
+
+test("a claude call that breaks off reports the CLI's own reasons, and a plan limit among them stops the run", async () => {
+  const failing = async (errors) => {
+    const bin = join(await mkdtemp(join(tmpdir(), "ephemeris-claude-errors-")), "claude");
+    await writeFile(bin, `#!/bin/sh\ncat >/dev/null\necho '${JSON.stringify({ is_error: true, subtype: "error_during_execution", errors })}'\nexit 1\n`);
+    await chmod(bin, 0o755);
+    return claudeCodeChat({ model: "claude-opus-5-5", bin }).invoke([["human", "price?"]]);
+  };
+  await assert.rejects(failing(["socket hang up"]), { message: "claude: error_during_execution; socket hang up" });
+  await assert.rejects(failing(undefined), { message: "claude: error_during_execution" });
+  await assert.rejects(failing(["You have hit your 5-hour limit"]), PlanLimitError);
 });

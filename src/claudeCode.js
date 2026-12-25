@@ -99,7 +99,8 @@ export function claudeCodeChat({ model, effort, bin = "claude", timeoutMs = 300_
         "--no-session-persistence", "--system-prompt-file", file, ...(schema ? ["--json-schema", JSON.stringify(schema)] : [])];
       const reply = await execute(bin, args, prompt, dir, signal);
       if (reply.is_error) {
-        const text = `claude: ${String(reply.result ?? reply.subtype).slice(0, 300)}`;
+        // A call that breaks off has no result: its reasons are in `errors`.
+        const text = `claude: ${String(reply.result || [reply.subtype, ...(reply.errors ?? [])].join("; ")).slice(0, 300)}`;
         // "You've hit your 5-hour limit · resets 9:50pm (Asia/Calcutta)"
         throw /hit your .*limit/i.test(text) ? new PlanLimitError(text) : new Error(text);
       }
